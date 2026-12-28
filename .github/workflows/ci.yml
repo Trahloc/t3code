@@ -879,7 +879,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.mobile_native != 'false' }}
     runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-6vcpu-macos-27' || 'macos-26-intel' }}
-    timeout-minutes: 10
+    timeout-minutes: ${{ github.repository == 'pingdotgg/t3code' && 10 || 20 }}
     steps:
       # The excluded paths hold no Swift or Kotlin that lint:mobile checks. Manifests and
       # vendored deps stay: the lockfile check needs every workspace package.
@@ -925,7 +925,7 @@ jobs:
         run: |
           (
             set +e
-            brew bundle install --file apps/mobile/Brewfile
+            brew bundle install --file apps/mobile/Brewfile ${{ github.repository != 'pingdotgg/t3code' && '--verbose' || '' }}
             echo "$?" > "$RUNNER_TEMP/brew-status"
           ) > "$RUNNER_TEMP/brew.log" 2>&1 < /dev/null &
 
@@ -937,12 +937,13 @@ jobs:
           save-pnpm-store: false
 
       - name: Finish installing mobile native static analysis tools
-        timeout-minutes: 5
+        timeout-minutes: ${{ github.repository == 'pingdotgg/t3code' && 5 || 10 }}
         run: |
           # Give up before the step timeout so a stuck install still prints its log.
-          for _ in $(seq 280); do test -s "$RUNNER_TEMP/brew-status" && break; sleep 1; done
+          deadline=$((SECONDS + ${{ github.repository == 'pingdotgg/t3code' && 280 || 580 }}))
+          while (( SECONDS < deadline )); do test -s "$RUNNER_TEMP/brew-status" && break; sleep 1; done
           cat "$RUNNER_TEMP/brew.log"
-          test -s "$RUNNER_TEMP/brew-status" || { echo "::error::brew bundle install did not finish in 280s"; exit 1; }
+          test -s "$RUNNER_TEMP/brew-status" || { echo "::error::brew bundle install did not finish in ${{ github.repository == 'pingdotgg/t3code' && 280 || 580 }}s"; exit 1; }
           exit "$(cat "$RUNNER_TEMP/brew-status")"
 
       - name: Lint mobile native sources
