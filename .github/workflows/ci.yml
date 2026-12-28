@@ -922,10 +922,11 @@ jobs:
 
       # Runs in the background while Vite+ installs; the step before linting waits for it.
       - name: Start installing mobile native static analysis tools
+        if: ${{ github.repository == 'pingdotgg/t3code' }}
         run: |
           (
             set +e
-            brew bundle install --file apps/mobile/Brewfile ${{ github.repository != 'pingdotgg/t3code' && '--verbose' || '' }}
+            brew bundle install --file apps/mobile/Brewfile
             echo "$?" > "$RUNNER_TEMP/brew-status"
           ) > "$RUNNER_TEMP/brew.log" 2>&1 < /dev/null &
 
@@ -937,14 +938,47 @@ jobs:
           save-pnpm-store: false
 
       - name: Finish installing mobile native static analysis tools
-        timeout-minutes: ${{ github.repository == 'pingdotgg/t3code' && 5 || 10 }}
+        if: ${{ github.repository == 'pingdotgg/t3code' }}
+        timeout-minutes: 5
         run: |
           # Give up before the step timeout so a stuck install still prints its log.
-          deadline=$((SECONDS + ${{ github.repository == 'pingdotgg/t3code' && 280 || 580 }}))
-          while (( SECONDS < deadline )); do test -s "$RUNNER_TEMP/brew-status" && break; sleep 1; done
+          for _ in $(seq 280); do test -s "$RUNNER_TEMP/brew-status" && break; sleep 1; done
           cat "$RUNNER_TEMP/brew.log"
-          test -s "$RUNNER_TEMP/brew-status" || { echo "::error::brew bundle install did not finish in ${{ github.repository == 'pingdotgg/t3code' && 280 || 580 }}s"; exit 1; }
+          test -s "$RUNNER_TEMP/brew-status" || { echo "::error::brew bundle install did not finish in 280s"; exit 1; }
           exit "$(cat "$RUNNER_TEMP/brew-status")"
+
+      # Homebrew's OpenJDK requires ARM; hosted Intel uses the official portable CLIs.
+      - name: Install hosted mobile linters
+        if: ${{ github.repository != 'pingdotgg/t3code' }}
+        timeout-minutes: 5
+        run: |
+          command -v swiftlint
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          test -x "$JAVA_HOME/bin/java"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          tools=$(mktemp -d "$RUNNER_TEMP/mobile-static.XXXXXX")
+          cd "$tools"
+          curl --fail --location --silent --show-error --connect-timeout 10 --max-time 120 \
+            --output ktlint.zip https://github.com/ktlint/ktlint/releases/download/2.0.0/ktlint-2.0.0.zip
+          echo "e3d007d6140127f5323a9c8ddc619ce95ababab3868f87998371cef75ee3b1f6  ktlint.zip" | shasum -a 256 --check
+          curl --fail --location --silent --show-error --connect-timeout 10 --max-time 120 \
+            --output detekt.jar https://github.com/detekt/detekt/releases/download/v1.23.8/detekt-cli-1.23.8-all.jar
+          echo "2ce2ff952e150baf28a29cda70a363b0340b3e81a55f43e51ec5edffc3d066c1  detekt.jar" | shasum -a 256 --check
+          unzip -q ktlint.zip
+          mkdir bin
+          install -m 755 ktlint-2.0.0/bin/ktlint bin/ktlint
+          cat > bin/detekt <<'EOF'
+          #!/bin/bash
+          exec "${JAVA_HOME_21_X64:?}/bin/java" -jar "${T3_MOBILE_STATIC_TOOLS:?}/detekt.jar" "$@"
+          EOF
+          chmod 755 bin/detekt
+          echo "T3_MOBILE_STATIC_TOOLS=$tools" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          echo "$tools/bin" >> "$GITHUB_PATH"
+          export T3_MOBILE_STATIC_TOOLS="$tools"
+          swiftlint version
+          bin/ktlint --version
+          bin/detekt --version
 
       - name: Lint mobile native sources
         run: vp run lint:mobile
