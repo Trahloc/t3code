@@ -6317,6 +6317,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       const events = yield* EventSink.EventSinkV2;
       const threadId = ThreadId.make(`recovery:${scenario}`);
       const projectId = ProjectId.make(`recovery:project:${scenario}`);
+      const delegated = scenario === "auto-settle" || scenario === "auto-settle-disabled";
       yield* seedProject({
         projectId,
         title: "Recovery project",
@@ -6335,8 +6336,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         interactionMode: "default",
         branch: null,
         worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
+        createdBy: delegated ? "agent" : "user",
+        creationSource: delegated ? "mcp" : "web",
       });
       yield* orchestrator.dispatch({
         type: "message.dispatch",
@@ -6346,8 +6347,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         text: "Work on this.",
         attachments: [],
         dispatchMode: { type: "defer_start" },
-        createdBy: "user",
-        creationSource: "web",
+        createdBy: delegated ? "agent" : "user",
+        creationSource: delegated ? "mcp" : "web",
       });
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const run = projection.runs[0]!;
@@ -6395,7 +6396,6 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           },
         ],
       });
-      const delegated = scenario === "auto-settle" || scenario === "auto-settle-disabled";
       if (delegated) {
         const settings = yield* ServerSettings.ServerSettingsService;
         yield* settings.updateSettings({ autoResumeLimitedThreads: scenario === "auto-settle" });
