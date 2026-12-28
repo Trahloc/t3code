@@ -1566,32 +1566,44 @@ it.effect("a live fork keeps its history when the deleted fork between them is d
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each([false, true])(
-  "keeps legacy human visit evidence after pruning (offline=%s)",
-  (offline) =>
+it.effect.each(
+  [false, true].flatMap((offline) =>
+    (
+      [
+        { format: "legacy", types: ["thread.visited", "thread.visited"] },
+        { format: "compact", types: ["thread.visit-recorded", "thread.visit-recorded"] },
+        { format: "mixed", types: ["thread.visited", "thread.visit-recorded"] },
+        { format: "compact-first", types: ["thread.visit-recorded", "thread.visited"] },
+      ] as const
+    ).map((history) => ({ offline, ...history })),
+  ),
+)(
+  "keeps $format human visit evidence after pruning (offline=$offline)",
+  ({ offline, format, types }) =>
     Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
       const sql = yield* SqlClient.SqlClient;
       const now = yield* DateTime.now;
-      const threadId = ThreadId.make("legacy-visit-pruning");
+      const threadId = ThreadId.make(`visit-pruning:${format}`);
       const thread = makeFixtureThread(threadId, now, {
         createdBy: "agent",
         creationSource: "mcp",
       });
       yield* sink.write({
         events: [
-          threadCreatedEvent("legacy-visit-created", thread),
-          {
-            id: EventId.make("legacy-first-visit"),
-            type: "thread.visited",
+          threadCreatedEvent("visit-created", thread),
+          ...types.map((type, index) => ({
+            id: EventId.make(`${format}-${index === 0 ? "first" : "second"}-visit`),
             threadId,
             occurredAt: now,
-            payload: { ...thread, lastVisitedAt: now },
-          },
+            ...(type === "thread.visited"
+              ? { type, payload: { ...thread, lastVisitedAt: now } }
+              : { type, payload: { lastVisitedAt: now, opens: null } }),
+          })),
           {
-            id: EventId.make("legacy-later-state"),
+            id: EventId.make("visit-later-state"),
             type: "thread.metadata-updated",
             threadId,
             occurredAt: now,
@@ -1599,7 +1611,10 @@ it.effect.each([false, true])(
           },
         ],
       });
-      assert.equal((yield* projections.getThread(threadId)).humanTouchedAt ?? null, null);
+      const before = yield* projections.getThread(threadId);
+      assert.isNull(before.humanTouchedAt ?? null);
+      assert.isNull(before.opens);
+      assert.isNull(before.lastVisitedAt);
       assert.deepEqual(yield* projections.getSettlementCandidates(threadId), []);
       const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
       yield* prune();
@@ -1608,11 +1623,24 @@ it.effect.each([false, true])(
       const visits = yield* sql<{ readonly event_id: string }>`
         SELECT event_id FROM orchestration_events WHERE stream_id = ${threadId}
           AND event_type IN ('thread.visited', 'thread.visit-recorded')
+        ORDER BY sequence
       `;
       assert.deepEqual(
         visits.map((v) => v.event_id),
-        ["legacy-first-visit"],
+        [`${format}-first-visit`],
       );
+      const remaining = yield* sql<{ readonly event_id: string }>`
+        SELECT event_id FROM orchestration_events WHERE stream_id = ${threadId}
+        ORDER BY sequence
+      `;
+      assert.deepEqual(
+        remaining.map((row) => row.event_id),
+        ["visit-created", `${format}-first-visit`, "visit-later-state"],
+      );
+      const after = yield* projections.getThread(threadId);
+      assert.isNull(after.humanTouchedAt ?? null);
+      assert.isNull(after.opens);
+      assert.isNull(after.lastVisitedAt);
       assert.deepEqual(yield* projections.getSettlementCandidates(threadId), []);
     }).pipe(Effect.provide(layerTest)),
 );
