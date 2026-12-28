@@ -125,6 +125,7 @@ function makeFullThreadShell(
     limitRecovery: null,
     pinnedAt: null,
     autoSettleDisabledAt: null,
+    humanTouchedAt: null,
     pinOrderKey: null,
     lastVisitedAt: null,
     opens: null,
@@ -180,6 +181,7 @@ describe("compact shell wire codec", () => {
       updatedAt: t1,
       pinnedAt: t1,
       lastVisitedAt: t1,
+      humanTouchedAt: t1,
     });
     const settledThreads = Array.from({ length: 25 }, (_, index) => {
       const settledAt = DateTime.makeUnsafe(DateTime.toEpochMillis(t0) + (index + 1) * 60_000);
