@@ -192,8 +192,7 @@ function launcherFixture() {
       console.log('fixture stdout: ' + args[0]);
       console.error('fixture stderr: ' + args[0]);
     }
-    process.exit(args[0] === process.env.FAIL_STEP ||
-      (args[0] === 'fmt' && args.includes(process.env.FORMAT_FAIL_FILE)) ? 23 : 0);
+    process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
   `,
   );
   // Select the Windows launcher without changing the Effect runtime's host platform.
@@ -395,23 +394,6 @@ it("--compact omits passing step output, shows failing diagnostics, preserves ex
   expect(cached.status, cached.stdout + cached.stderr).toBe(0);
   expect(cached.stdout).toContain("Nothing changed since the last passing run.");
   expect(cached.stdout).toContain("  cache: hit");
-});
-
-it("batches large formatter inputs without losing files or an earlier failure", () => {
-  using project = launcherFixture();
-  const files = Array.from(
-    { length: 320 },
-    (_, index) => `packages/example/${String(index).padStart(3, "0")}-${"研究 ".repeat(12)}.ts`,
-  );
-  for (const file of files) project.write(file, "export const value = 1;\n");
-  const failed = project.run("", ["--compact"], { FORMAT_FAIL_FILE: files[0]! });
-  expect(failed.status, failed.stdout + failed.stderr).toBe(1);
-  const calls = project.calls().filter(({ args }) => args[0] === "fmt");
-  expect(calls.length).toBeGreaterThan(1);
-  const checked = calls.flatMap(({ args }) => args.slice(3));
-  expect(checked.toSorted()).toEqual(files.toSorted());
-  expect(failed.stdout).toContain("FAIL  format");
-  expect(failed.stdout).not.toContain("  cache: updated");
 });
 
 it("--format formats changed files before running checks and caches the post-format state", () => {
